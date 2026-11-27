@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import config from '../../config/api';
 import './DeviceControlPanel.css';
 
-const BASE_URL = 'http://localhost:3000/api';
+const BASE_URL = config.baseURL;
 const MODE_FROM_API = { off: 0, auto: 1, on: 2 };
 const MODE_TO_API = { 0: 'off', 1: 'auto', 2: 'on' };
 

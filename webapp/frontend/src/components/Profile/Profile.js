@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import axios from 'axios';
+import config from '../../config/api';
 import NotificationSettings from './NotificationSettings';
 import './Profile.css';
 import {
@@ -14,7 +15,7 @@ import {
 } from './ProfileIcons';
 
 
-const API_BASE_URL = 'http://localhost:3000/api';
+const API_BASE_URL = config.baseURL;
 
 // Популярные часовые пояса (IANA) для ручного выбора в профиле
 const TIMEZONE_IDS = [

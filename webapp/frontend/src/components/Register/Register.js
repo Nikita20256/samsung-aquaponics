@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import config from '../../config/api';
 import './Register.css';
 import ellipseImage from '../assets/images/ellipse 9.png';
 import registerBgImage from '../assets/images/register-bg.png';
 
-const API_BASE_URL = 'http://localhost:3000/api';
-//const API_BASE_URL = 'https://aquaponiks.ru/api';
+const API_BASE_URL = config.baseURL;
 
 function Register({ setToken }) {
   const [login, setLogin] = useState('');
