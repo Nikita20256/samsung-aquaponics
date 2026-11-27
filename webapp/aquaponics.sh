@@ -12,7 +12,7 @@ RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; CYAN='\033[0;36m'; DI
 ok()   { echo -e "  ${GREEN}✓${NC} $1"; }
 err()  { echo -e "  ${RED}✗${NC} $1"; }
 info() { echo -e "  ${YELLOW}→${NC} $1"; }
-ask()  { echo -ne "  $1 ${DIM}[$2]${NC}: "; read -r val; echo "${val:-$2}"; }
+ask()  { echo -ne "  $1 ${DIM}[$2]${NC}: " >&2; read -r val; echo "${val:-$2}"; }
 
 banner() {
     echo ""
