@@ -94,9 +94,28 @@ function action-start {
         Write-Host "  Внешний доступ (опционально):"
         $EXT = ask "  IP или домен (Enter = только localhost)" ""
 
+        $DOMAIN = ""
+        $ENABLE_HTTPS = "false"
+        $LETSENCRYPT_EMAIL = ""
+        $HTTPS_PORT = "443"
+
         $CORS = "http://localhost,http://localhost:$FE"
         if (-not [string]::IsNullOrWhiteSpace($EXT)) {
-            $CORS += ",http://${EXT},http://${EXT}:${FE},https://${EXT},https://${EXT}:${FE}"
+            if ($EXT -match '[a-zA-Z]') {
+                $DOMAIN = $EXT
+                $HTTPS_ANS = ask "  Включить HTTPS (Let's Encrypt)? [y/N]" "N"
+                if ($HTTPS_ANS -eq "y" -or $HTTPS_ANS -eq "Y") {
+                    $ENABLE_HTTPS = "true"
+                    $LETSENCRYPT_EMAIL = ask "  Email для Let's Encrypt" ""
+                    $HTTPS_PORT = ask "  Порт HTTPS" "443"
+                    $CORS += ",http://$DOMAIN,https://$DOMAIN"
+                    if ($FE -ne "80") { $CORS += ",http://${DOMAIN}:$FE" }
+                } else {
+                    $CORS += ",http://$DOMAIN,http://${DOMAIN}:$FE,https://$DOMAIN,https://${DOMAIN}:$FE"
+                }
+            } else {
+                $CORS += ",http://${EXT},http://${EXT}:${FE},https://${EXT},https://${EXT}:${FE}"
+            }
         }
 
         Write-Host ""
@@ -142,6 +161,12 @@ EMAIL_HOST=$EMAIL_HOST
 EMAIL_PORT=$EMAIL_PORT
 EMAIL_USER=$EMAIL_USER
 EMAIL_PASS=$EMAIL_PASS
+
+# --- HTTPS / Let's Encrypt (опционально) ---
+DOMAIN=$DOMAIN
+ENABLE_HTTPS=$ENABLE_HTTPS
+LETSENCRYPT_EMAIL=$LETSENCRYPT_EMAIL
+HTTPS_PORT=$HTTPS_PORT
 "@ | Out-File -FilePath ".env" -Encoding UTF8
         ok "Файл .env создан"
     }
@@ -180,6 +205,44 @@ EMAIL_PASS=$EMAIL_PASS
     Write-Host ""
     if (-not $ready) { info "Сервисы запущены (backend ещё инициализируется)" }
 
+    # HTTPS / Let's Encrypt
+    read-env
+    $domainVal = if ($vars["DOMAIN"]) { $vars["DOMAIN"] } else { "" }
+    $httpsVal = if ($vars["ENABLE_HTTPS"]) { $vars["ENABLE_HTTPS"] } else { "false" }
+    $leEmail = if ($vars["LETSENCRYPT_EMAIL"]) { $vars["LETSENCRYPT_EMAIL"] } else { "" }
+    if ($httpsVal -eq "true" -and -not [string]::IsNullOrWhiteSpace($domainVal)) {
+        Write-Host ""
+        Write-Host "  ── HTTPS / Let's Encrypt ──" -ForegroundColor Cyan
+        $certExists = "no"
+        try {
+            $certCheck = docker exec aquaponics-frontend sh -c "test -f /etc/letsencrypt/live/$domainVal/fullchain.pem && echo yes || echo no" 2>$null
+            if ($certCheck -match "yes") { $certExists = "yes" }
+        } catch {}
+        if ($certExists -eq "no") {
+            if ([string]::IsNullOrWhiteSpace($leEmail)) {
+                err "LETSENCRYPT_EMAIL не задан в .env — пропускаю выпуск сертификата."
+            } else {
+                info "Получаю сертификат Let's Encrypt для $domainVal ..."
+                info "Убедитесь, что домен указывает на этот сервер и порт 80 открыт."
+                $certCmd = "$COMPOSE run --rm --entrypoint certbot certbot certonly --webroot -w /var/www/certbot -d $domainVal --email $leEmail --agree-tos --no-eff-email --non-interactive"
+                Invoke-Expression $certCmd
+                if ($LASTEXITCODE -eq 0) {
+                    ok "Сертификат получен"
+                    info "Перезапускаю frontend с HTTPS-конфигом..."
+                    Invoke-Expression "$COMPOSE restart frontend"
+                    Start-Sleep -Seconds 5
+                    ok "Frontend перезапущен с HTTPS"
+                } else {
+                    err "Не удалось получить сертификат. Проверьте DNS, порт 80 и логи: $COMPOSE logs frontend certbot"
+                    info "Система продолжит работать по HTTP. После исправления запустите установку/обновление снова."
+                }
+            }
+        } else {
+            ok "Сертификат для $domainVal уже есть"
+            try { Invoke-Expression "$COMPOSE restart frontend" 2>$null | Out-Null } catch {}
+        }
+    }
+
     # Итог
     read-env
     $fe = if ($vars["FRONTEND_PORT"]) { $vars["FRONTEND_PORT"] } else { "80" }
@@ -195,6 +258,13 @@ EMAIL_PASS=$EMAIL_PASS
     Write-Host "  ╚══════════════════════════════════════════════════════╝" -ForegroundColor Green
     Write-Host ""
     Write-Host "  🌐 Веб:     " -NoNewline; Write-Host $url -ForegroundColor Cyan
+    if (-not [string]::IsNullOrWhiteSpace($domainVal)) {
+        if ($httpsVal -eq "true") {
+            Write-Host "  🔒 Домен:   " -NoNewline; Write-Host "https://$domainVal" -ForegroundColor Cyan
+        } else {
+            Write-Host "  🌍 Домен:   " -NoNewline; Write-Host "http://$domainVal" -ForegroundColor Cyan
+        }
+    }
     Write-Host "  🔌 API:     " -NoNewline; Write-Host "http://localhost:$be" -ForegroundColor Cyan
     Write-Host "  📡 MQTT:    " -NoNewline; Write-Host "localhost:$mq" -ForegroundColor Cyan
     Write-Host ""

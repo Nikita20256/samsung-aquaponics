@@ -92,8 +92,30 @@ action_start() {
         echo "  Внешний доступ (опционально):"
         EXT=$(ask "  IP или домен (Enter = только localhost)" "")
 
+        DOMAIN=""
+        ENABLE_HTTPS="false"
+        LETSENCRYPT_EMAIL=""
+        HTTPS_PORT="443"
+
         CORS="http://localhost,http://localhost:${FE}"
-        [ -n "$EXT" ] && CORS="${CORS},http://${EXT},http://${EXT}:${FE},https://${EXT},https://${EXT}:${FE}"
+        if [ -n "$EXT" ]; then
+            # Если указан домен (не IP), предлагаем HTTPS через Let's Encrypt
+            if echo "$EXT" | grep -qE '[a-zA-Z]'; then
+                DOMAIN="$EXT"
+                HTTPS_ANS=$(ask "  Включить HTTPS (Let's Encrypt)? [y/N]" "N")
+                if [ "$HTTPS_ANS" = "y" ] || [ "$HTTPS_ANS" = "Y" ]; then
+                    ENABLE_HTTPS="true"
+                    LETSENCRYPT_EMAIL=$(ask "  Email для Let's Encrypt" "")
+                    HTTPS_PORT=$(ask "  Порт HTTPS" "443")
+                    CORS="${CORS},http://${DOMAIN},https://${DOMAIN}"
+                    [ "$FE" != "80" ] && CORS="${CORS},http://${DOMAIN}:${FE}"
+                else
+                    CORS="${CORS},http://${DOMAIN},http://${DOMAIN}:${FE},https://${DOMAIN},https://${DOMAIN}:${FE}"
+                fi
+            else
+                CORS="${CORS},http://${EXT},http://${EXT}:${FE},https://${EXT},https://${EXT}:${FE}"
+            fi
+        fi
 
         echo ""
         echo "  Email-уведомления (опционально, Enter = пропустить):"
@@ -138,6 +160,12 @@ EMAIL_HOST=${EMAIL_HOST}
 EMAIL_PORT=${EMAIL_PORT}
 EMAIL_USER=${EMAIL_USER}
 EMAIL_PASS=${EMAIL_PASS}
+
+# --- HTTPS / Let's Encrypt (опционально) ---
+DOMAIN=${DOMAIN}
+ENABLE_HTTPS=${ENABLE_HTTPS}
+LETSENCRYPT_EMAIL=${LETSENCRYPT_EMAIL}
+HTTPS_PORT=${HTTPS_PORT}
 EOF
         ok "Файл .env создан"
     fi
@@ -175,6 +203,38 @@ EOF
     done
     echo ""
 
+    # HTTPS / Let's Encrypt
+    DOMAIN_VAL=$(grep "^DOMAIN=" .env | cut -d= -f2- || echo "")
+    HTTPS_VAL=$(grep "^ENABLE_HTTPS=" .env | cut -d= -f2- || echo "false")
+    LE_EMAIL=$(grep "^LETSENCRYPT_EMAIL=" .env | cut -d= -f2- || echo "")
+    if [ "$HTTPS_VAL" = "true" ] && [ -n "$DOMAIN_VAL" ]; then
+        echo ""
+        echo -e "  ${CYAN}── HTTPS / Let's Encrypt ──${NC}"
+        CERT_EXISTS=$($COMPOSE exec -T frontend sh -c "test -f /etc/letsencrypt/live/$DOMAIN_VAL/fullchain.pem && echo yes || echo no" 2>/dev/null || echo "no")
+        if [ "$CERT_EXISTS" = "no" ]; then
+            if [ -z "$LE_EMAIL" ]; then
+                err "LETSENCRYPT_EMAIL не задан в .env — пропускаю выпуск сертификата."
+            else
+                info "Получаю сертификат Let's Encrypt для $DOMAIN_VAL ..."
+                info "Убедитесь, что домен указывает на этот сервер и порт 80 открыт."
+                if $COMPOSE run --rm --entrypoint certbot certbot certonly --webroot -w /var/www/certbot -d "$DOMAIN_VAL" --email "$LE_EMAIL" --agree-tos --no-eff-email --non-interactive; then
+                    ok "Сертификат получен"
+                    info "Перезапускаю frontend с HTTPS-конфигом..."
+                    $COMPOSE restart frontend
+                    sleep 5
+                    ok "Frontend перезапущен с HTTPS"
+                else
+                    err "Не удалось получить сертификат. Проверьте DNS, что порт 80 открыт, и логи: $COMPOSE logs frontend certbot"
+                    info "Система продолжит работать по HTTP. После исправления запустите установку/обновление снова."
+                fi
+            fi
+        else
+            ok "Сертификат для $DOMAIN_VAL уже есть"
+            # Убедимся, что frontend работает в HTTPS режиме
+            $COMPOSE restart frontend >/dev/null 2>&1 || true
+        fi
+    fi
+
     # Итог
     FE=$(grep "^FRONTEND_PORT=" .env | cut -d= -f2 || echo "80")
     BE=$(grep "^BACKEND_PORT=" .env | cut -d= -f2 || echo "3000")
@@ -189,6 +249,13 @@ EOF
     echo -e "  ${GREEN}╚══════════════════════════════════════════════════════╝${NC}"
     echo ""
     echo -e "  🌐 Веб:     ${CYAN}${URL}${NC}"
+    if [ -n "$DOMAIN_VAL" ]; then
+        if [ "$HTTPS_VAL" = "true" ]; then
+            echo -e "  🔒 Домен:   ${CYAN}https://${DOMAIN_VAL}${NC}"
+        else
+            echo -e "  🌍 Домен:   ${CYAN}http://${DOMAIN_VAL}${NC}"
+        fi
+    fi
     echo -e "  🔌 API:     ${CYAN}http://localhost:${BE}${NC}"
     echo -e "  📡 MQTT:    ${CYAN}localhost:${MQ}${NC}"
     echo ""

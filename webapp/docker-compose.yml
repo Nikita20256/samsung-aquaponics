@@ -132,11 +132,45 @@ services:
         REACT_APP_API_URL: ${REACT_APP_API_URL:-/api}
     container_name: aquaponics-frontend
     restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN:-_}
+      ENABLE_HTTPS: ${ENABLE_HTTPS:-false}
     ports:
       - "${FRONTEND_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - certbot_certs:/etc/letsencrypt:ro
+      - certbot_www:/var/www/certbot:ro
     depends_on:
       backend:
         condition: service_healthy
+    networks:
+      - aquaponics-network
+
+  # -------------------------------------------
+  # Certbot (Let's Encrypt) - автообновление сертификатов
+  # -------------------------------------------
+  certbot:
+    image: certbot/certbot:latest
+    container_name: aquaponics-certbot
+    restart: unless-stopped
+    environment:
+      ENABLE_HTTPS: ${ENABLE_HTTPS:-false}
+    volumes:
+      - certbot_certs:/etc/letsencrypt
+      - certbot_www:/var/www/certbot
+    entrypoint: /bin/sh -c
+    command:
+      - |
+        if [ "$${ENABLE_HTTPS}" != "true" ]; then
+          echo "HTTPS disabled, certbot idle";
+          sleep infinity;
+        fi;
+        trap exit TERM;
+        while :; do
+          certbot renew --webroot -w /var/www/certbot --quiet;
+          sleep 12h & wait $${!};
+        done;
     networks:
       - aquaponics-network
 
@@ -150,6 +184,10 @@ volumes:
     name: aquaponics-mosquitto-data
   mosquitto_log:
     name: aquaponics-mosquitto-log
+  certbot_certs:
+    name: aquaponics-certbot-certs
+  certbot_www:
+    name: aquaponics-certbot-www
 
 # -------------------------------------------
 # Network
