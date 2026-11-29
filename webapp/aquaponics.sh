@@ -250,7 +250,7 @@ EOF
     echo ""
     echo -e "  🌐 Веб:     ${CYAN}${URL}${NC}"
     if [ -n "$DOMAIN_VAL" ]; then
-        if [ "$HTTPS_VAL" = "true" ]; then
+        if [ "$HTTPS_VAL" = "true" ] && [ "$CERT_EXISTS" = "yes" ]; then
             echo -e "  🔒 Домен:   ${CYAN}https://${DOMAIN_VAL}${NC}"
         else
             echo -e "  🌍 Домен:   ${CYAN}http://${DOMAIN_VAL}${NC}"

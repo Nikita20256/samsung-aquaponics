@@ -259,7 +259,7 @@ HTTPS_PORT=$HTTPS_PORT
     Write-Host ""
     Write-Host "  🌐 Веб:     " -NoNewline; Write-Host $url -ForegroundColor Cyan
     if (-not [string]::IsNullOrWhiteSpace($domainVal)) {
-        if ($httpsVal -eq "true") {
+        if ($httpsVal -eq "true" -and $certExists -eq "yes") {
             Write-Host "  🔒 Домен:   " -NoNewline; Write-Host "https://$domainVal" -ForegroundColor Cyan
         } else {
             Write-Host "  🌍 Домен:   " -NoNewline; Write-Host "http://$domainVal" -ForegroundColor Cyan
