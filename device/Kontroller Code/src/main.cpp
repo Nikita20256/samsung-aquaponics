@@ -1,240 +1,1006 @@
-#include "mbed.h"
-#include "BME280.h"
-#include "OPT3001.h"
-#include "TCPSocket.h"
-#include "MQTTClientMbedOs.h"
-#include "VL6180.h"
+#include <Arduino.h>
+#include <WiFi.h>
+#include "wifi_setup.h"
+#include <PubSubClient.h>
+#include <Wire.h>
+#include <Adafruit_BME280.h>
 
-// Реле насоса\воздуха\света
-DigitalOut ReleVoda(D7);
-DigitalOut ReleVozdyx(D5);
-DigitalOut ReleSvet(D6);
+// =====================================================
+// ПИНЫ
+// =====================================================
 
-// Датчики
-VL6180 rf(I2C_SDA, I2C_SCL);
-OPT3001 sensor_opt(I2C_SDA, I2C_SCL);
-BME280 sensor_bme(I2C_SDA, I2C_SCL);
-AnalogIn soilMoisture(A0);
-DigitalIn myVoda(D4);
+// Реле
+#define RELAY_WATER 14
+#define RELAY_LIGHT 12
 
-// Wi-Fi
-WiFiInterface *wifi;
+// Фоторезистор
+#define PHOTO_PIN 2
 
-// MQTT настройки
-const char* hostname = "2.26.108.249";
-int port = 1883;
-const char* temperatureTopic = "aquaponics/dev1/temperature";
-const char* humidityTopic = "aquaponics/dev1/humidity";
-const char* lightTopic = "aquaponics/dev1/light";
-const char* waterTopic = "aquaponics/dev1/water";
-const char* lightSwitchCountTopic = "aquaponics/dev1/VklSvet";
+// Датчик уровня воды
+#define WATER_LEVEL_PIN 1
 
-// Режимы работы света и аэрации
-char lightMode[5] = "auto";
-char aerationMode[5] = "auto";
+// Встроенный RGB
+#ifndef RGB_BUILTIN
+#define RGB_BUILTIN 48
+#endif
 
-// Флаг предыдущего состояния света для подсчёта включений
-bool lightWasOn = false;
+// BME280
+#define SDA_PIN 8
+#define SCL_PIN 9
 
-// Обработчик входящих управляющих сообщений
-void controlMessageArrived(MQTT::MessageData& md) {
-    MQTT::Message &message = md.message;
-    char topic[100] = {0};
-    memcpy(topic, md.topicName.lenstring.data, md.topicName.lenstring.len);
-    char payload[10] = {0};
-    memcpy(payload, message.payload, message.payloadlen);
 
-    printf("Получено управляющее сообщение: %s на теме %s\r\n", payload, topic);
+// =====================================================
+// MQTT ТОПИКИ
+// =====================================================
 
-    if (strstr(topic, "/control/light") != NULL) {
-        if (strcmp(payload, "on") == 0 || strcmp(payload, "off") == 0 || strcmp(payload, "auto") == 0) {
-            strcpy(lightMode, payload);
-            printf("Режим света установлен: %s\r\n", lightMode);
+const char* temperatureTopic =
+    "aquaponics/dev1/temperature";
+
+const char* humidityTopic =
+    "aquaponics/dev1/humidity";
+
+const char* lightTopic =
+    "aquaponics/dev1/light";
+
+const char* lightRawTopic =
+    "aquaponics/dev1/light_raw";
+
+const char* waterLevelTopic =
+    "aquaponics/dev1/water_level";
+
+const char* lightControlTopic =
+    "aquaponics/dev1/control/light";
+
+const char* aerationControlTopic =
+    "aquaponics/dev1/control/aeration";
+
+
+// =====================================================
+// ОБЪЕКТЫ
+// =====================================================
+
+class MqttTransport : public WiFiClient
+{
+public:
+    int connect(IPAddress ip, uint16_t port) override
+    {
+        return WiFiClient::connect(ip, port, 1500);
+    }
+
+    int connect(const char* host, uint16_t port) override
+    {
+        return WiFiClient::connect(host, port, 1500);
+    }
+};
+
+MqttTransport wifiClient;
+
+PubSubClient mqtt(wifiClient);
+
+Adafruit_BME280 bme;
+
+
+// =====================================================
+// РЕЖИМЫ
+// =====================================================
+
+String lightMode = "auto";
+String aerationMode = "auto";
+
+
+// =====================================================
+// ТАЙМЕР
+// =====================================================
+
+unsigned long lastPublish = 0;
+
+
+// =====================================================
+// НАСТРОЙКИ ФОТОРЕЗИСТОРА
+// =====================================================
+
+// Усреднение
+#define PHOTO_SAMPLES 32
+
+// -----------------------------------------------------
+// ВАЖНО
+//
+// У твоего датчика:
+//
+// Больше света  -> RAW меньше
+// Меньше света  -> RAW больше
+//
+// Поэтому значение инвертируем.
+//
+// Эти значения пока являются рабочими
+// ориентировочными границами.
+//
+// ПОСЛЕ ТЕСТА их можно будет точно подстроить.
+// -----------------------------------------------------
+
+#define PHOTO_DARK_RAW   2000
+#define PHOTO_BRIGHT_RAW 100
+
+
+// =====================================================
+// ГИСТЕРЕЗИС АВТОМАТИЧЕСКОГО СВЕТА
+// =====================================================
+
+// Если освещённость ниже этого значения
+// включаем свет.
+
+#define LIGHT_ON_THRESHOLD 25.0f
+
+// Если освещённость выше этого значения
+// выключаем свет.
+
+#define LIGHT_OFF_THRESHOLD 40.0f
+
+
+// Состояние реле света в AUTO
+
+bool autoLightState = false;
+
+
+// =====================================================
+// RGB
+// =====================================================
+
+void rgb(
+    uint8_t r,
+    uint8_t g,
+    uint8_t b
+)
+{
+    neopixelWrite(
+        RGB_BUILTIN,
+        r,
+        g,
+        b
+    );
+}
+
+
+// =====================================================
+// ЧТЕНИЕ ФОТОРЕЗИСТОРА
+// =====================================================
+
+int readPhotoRaw()
+{
+    long sum = 0;
+
+    for (
+        int i = 0;
+        i < PHOTO_SAMPLES;
+        i++
+    )
+    {
+        sum += analogRead(
+            PHOTO_PIN
+        );
+
+        delayMicroseconds(500);
+    }
+
+    return sum / PHOTO_SAMPLES;
+}
+
+
+// =====================================================
+// РАСЧЁТ ОСВЕЩЁННОСТИ
+// =====================================================
+
+float calculateLightPercent(
+    int raw
+)
+{
+    /*
+        PHOTO_DARK_RAW   = темнота
+        PHOTO_BRIGHT_RAW = яркий свет
+
+        У твоего датчика:
+
+        RAW большой -> темно
+        RAW маленький -> светло
+    */
+
+    float percent =
+        (
+            (float)PHOTO_DARK_RAW - raw
+        )
+        /
+        (
+            (float)PHOTO_DARK_RAW
+            -
+            PHOTO_BRIGHT_RAW
+        )
+        *
+        100.0f;
+
+
+    // Ограничение 0...100
+
+    if (percent < 0.0f)
+        percent = 0.0f;
+
+    if (percent > 100.0f)
+        percent = 100.0f;
+
+
+    return percent;
+}
+
+
+// =====================================================
+// MQTT CALLBACK
+// =====================================================
+
+void mqttCallback(
+    char* topic,
+    byte* payload,
+    unsigned int length
+)
+{
+    String msg;
+
+    for (
+        unsigned int i = 0;
+        i < length;
+        i++
+    )
+    {
+        msg += (char)payload[i];
+    }
+
+    msg.trim();
+
+
+    Serial.println();
+    Serial.println(
+        "===== MQTT ====="
+    );
+
+    Serial.print(
+        "Topic: "
+    );
+
+    Serial.println(
+        topic
+    );
+
+    Serial.print(
+        "Message: "
+    );
+
+    Serial.println(
+        msg
+    );
+
+
+    // =================================================
+    // СВЕТ
+    // =================================================
+
+    if (
+        String(topic)
+        ==
+        lightControlTopic
+    )
+    {
+        if (
+            msg == "on"
+            ||
+            msg == "off"
+            ||
+            msg == "auto"
+        )
+        {
+            lightMode = msg;
+
+            Serial.print(
+                "Режим света: "
+            );
+
+            Serial.println(
+                lightMode
+            );
         }
-    } else if (strstr(topic, "/control/aeration") != NULL) {
-        if (strcmp(payload, "on") == 0 || strcmp(payload, "off") == 0 || strcmp(payload, "auto") == 0) {
-            strcpy(aerationMode, payload);
-            printf("Режим аэрации установлен: %s\r\n", aerationMode);
+    }
+
+
+    // =================================================
+    // НАСОС
+    // =================================================
+
+    if (
+        String(topic)
+        ==
+        aerationControlTopic
+    )
+    {
+        if (
+            msg == "on"
+            ||
+            msg == "off"
+            ||
+            msg == "auto"
+        )
+        {
+            aerationMode = msg;
+
+            Serial.print(
+                "Режим насоса: "
+            );
+
+            Serial.println(
+                aerationMode
+            );
         }
     }
 }
 
-void mqtt_demo(NetworkInterface *net) {
-    TCPSocket socket;
-    MQTTClient client(&socket);
 
-    SocketAddress a;
-    net->gethostbyname(hostname, &a);
-    a.set_port(port);
-    printf("Подключение к %s:%d\r\n", hostname, port);
+// =====================================================
+// MQTT
+// =====================================================
 
-    int rc = socket.open(net);
-    if (rc != 0) {
-        printf("Ошибка открытия сокета: %d\r\n", rc);
-        return;
-    }
-
-    rc = socket.connect(a);
-    if (rc != 0) {
-        printf("Ошибка TCP-подключения: %d\r\n", rc);
-        return;
-    }
-
-    MQTTPacket_connectData data = MQTTPacket_connectData_initializer;
-    data.MQTTVersion = 4;
-    data.clientID.cstring = const_cast<char*>("nucleo_temp_sensor");
-    data.username.cstring = const_cast<char*>("device1");
-    data.password.cstring = const_cast<char*>("aqua");
-
-    rc = client.connect(data);
-    if (rc != 0) {
-        printf("Ошибка подключения MQTT: %d\r\n", rc);
-        return;
-    }
-    printf("MQTT подключен\r\n");
-
-    // Подписка на управляющие топики
-    rc = client.subscribe("aquaponics/dev1/control/light", MQTT::QOS1, controlMessageArrived);
-    if (rc != 0) printf("Ошибка подписки на управление светом: %d\r\n", rc);
-
-    rc = client.subscribe("aquaponics/dev1/control/aeration", MQTT::QOS1, controlMessageArrived);
-    if (rc != 0) printf("Ошибка подписки на управление аэрацией: %d\r\n", rc);
-
-    MQTT::Message message;
-    char buf[100];
-    char buf2[100];
-    char buf3[100];
-    char bufCount[10];
-    int x = 0;
-
-    myVoda.mode(PullUp);
-
-    while (true) {
-        // Чтение и отправка данных света
-        float suet = sensor_opt.readSensor();
-        sprintf(buf, "%.0f", suet);
-        printf("Свет: %.2f ", suet);
-        message.payload = (void*)buf;
-        message.payloadlen = strlen(buf) + 1;
-        rc = client.publish(lightTopic, message);
-        if (rc != 0) printf("Ошибка публикации света: %d\r\n", rc);
-        else printf("Отправлен свет: %s\r\n", buf);
-
-        // Чтение и отправка влажности
-        float moisture = soilMoisture.read();
-        float fixMoisture = moisture * 100;
-        sprintf(buf2, "%.0f", fixMoisture);
-        printf("Влажность: %2.2f ", fixMoisture);
-        message.payload = (void*)buf2;
-        message.payloadlen = strlen(buf2) + 1;
-        rc = client.publish(humidityTopic, message);
-        if (rc != 0) printf("Ошибка публикации влажности: %d\r\n", rc);
-        else printf("Отправлена влажность: %s\r\n", buf2);
-
-        // Чтение и отправка температуры
-        float temperature = sensor_bme.getTemperature();
-        sprintf(buf3, "%.2f", temperature);
-        printf("Температура: %.2f\r\n", temperature);
-        message.payload = (void*)buf3;
-        message.payloadlen = strlen(buf3) + 1;
-        rc = client.publish(temperatureTopic, message);
-        if (rc != 0) printf("Ошибка публикации температуры: %d\r\n", rc);
-        else printf("Отправлена температура: %s\r\n", buf3);
-
-        // Чтение и отправка уровня воды
-        float YrVod = myVoda.read();
-        sprintf(bufCount, "%.0f", YrVod);
-        printf("Уровень воды: %2.2f ", YrVod);
-        message.payload = (void*)bufCount;
-        message.payloadlen = strlen(bufCount) + 1;
-        rc = client.publish(waterTopic, message);
-        if (rc != 0) printf("Ошибка публикации уровня воды: %d\r\n", rc);
-        else printf("Отправлен уровень воды: %s\r\n", bufCount);
-
-        // Управление светом с подсчётом включений и отладкой ручного управления
-        bool lightOnNow = false;
-        if (strcmp(lightMode, "on") == 0) {
-            ReleSvet = 0;
-            lightOnNow = true;
-            printf("Ручное ВКЛЮЧЕНИЕ света\r\n");
-        } else if (strcmp(lightMode, "off") == 0) {
-            ReleSvet = 1;
-            lightOnNow = false;
-            printf("Ручное ОТКЛЮЧЕНИЕ света\r\n");
-        } else {
-            if (suet < 150) {
-                ReleSvet = 0;
-                lightOnNow = true;
-            } else {
-                ReleSvet = 1;
-                lightOnNow = false;
-            }
-        }
-
-        if (lightOnNow && !lightWasOn) {
-            sprintf(bufCount, "1");
-            printf("Счётчик включений света: +1\r\n");
-            message.payload = (void*)bufCount;
-            message.payloadlen = strlen(bufCount) + 1;
-            rc = client.publish(lightSwitchCountTopic, message);
-            if (rc != 0) printf("Ошибка публикации счетчика включений света: %d\r\n", rc);
-            else printf("Отправлен счетчик включений света\r\n");
-        }
-        lightWasOn = lightOnNow;
-
-        // Управление насосом
-        if (fixMoisture >= 50) {
-            ReleVoda = 1;
-        } else {
-            ReleVoda = 0;
-        }
-
-        // Управление аэрацией с отладкой ручного управления
-        if (strcmp(aerationMode, "on") == 0) {
-            ReleVozdyx = 0;
-            printf("Ручное ВКЛЮЧЕНИЕ аэрации\r\n");
-        } else if (strcmp(aerationMode, "off") == 0) {
-            ReleVozdyx = 1;
-            printf("Ручное ОТКЛЮЧЕНИЕ аэрации\r\n");
-        } else {
-            if (x < 180) {
-                ReleVozdyx = 1;
-                x++;
-            } else if (x < 360) {
-                ReleVozdyx = 0;
-                x++;
-            } else {
-                x = 0;
-            }
-        }
-
-        ThisThread::sleep_for(1s);
-        client.yield(100);
+const char* mqttStateDescription(int state)
+{
+    switch (state)
+    {
+        case MQTT_CONNECTION_TIMEOUT: return "брокер не ответил вовремя";
+        case MQTT_CONNECTION_LOST: return "соединение потеряно";
+        case MQTT_CONNECT_FAILED: return "не удалось открыть TCP-соединение";
+        case MQTT_DISCONNECTED: return "отключён";
+        case MQTT_CONNECTED: return "подключён";
+        case MQTT_CONNECT_BAD_PROTOCOL: return "брокер отклонил версию протокола";
+        case MQTT_CONNECT_BAD_CLIENT_ID: return "брокер отклонил идентификатор клиента";
+        case MQTT_CONNECT_UNAVAILABLE: return "брокер недоступен";
+        case MQTT_CONNECT_BAD_CREDENTIALS: return "брокер отклонил логин или пароль";
+        case MQTT_CONNECT_UNAUTHORIZED: return "брокер запретил подключение";
+        default: return "неизвестное состояние";
     }
 }
 
-int main() {
-    wifi = WiFiInterface::get_default_instance();
-    if (!wifi) {
-        printf("ОШИБКА: WiFi-интерфейс не найден.\r\n");
-        return -1;
+void connectMQTT()
+{
+    const MqttSettings& settings = mqttSettings();
+    mqtt.setServer(settings.host, settings.port);
+    const char* password = settings.password[0] ? settings.password : nullptr;
+    // Keep the original client ID for the factory account.
+    const char* clientId = strcmp(settings.deviceName, "device1") == 0
+        ? "esp32s3_sensor" : settings.deviceName;
+
+    Serial.printf("MQTT: подключение к %s:%u, пользователь %s, клиент %s, пароль %s\n",
+                  settings.host, static_cast<unsigned>(settings.port),
+                  settings.deviceName, clientId, password ? "задан" : "не задан");
+    rgb(0, 0, 255);
+
+    if (mqtt.connect(clientId, settings.deviceName, password))
+    {
+        Serial.println("MQTT: подключён");
+        mqtt.subscribe(lightControlTopic);
+        mqtt.subscribe(aerationControlTopic);
+        rgb(0, 255, 0);
+    }
+    else
+    {
+        const int state = mqtt.state();
+        Serial.printf("MQTT: %s (%d)\n", mqttStateDescription(state), state);
+        rgb(255, 0, 0);
+    }
+}
+
+void printConnectionStatus()
+{
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        Serial.printf("Wi-Fi       : подключён, SSID %s, IP %s, RSSI %ld dBm\n",
+                      WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(),
+                      static_cast<long>(WiFi.RSSI()));
+    }
+    else
+    {
+        Serial.printf("Wi-Fi       : нет подключения (код %d)\n", WiFi.status());
     }
 
-    printf("Подключение к %s...\r\n", MBED_CONF_APP_WIFI_SSID);
-    int ret = wifi->connect(MBED_CONF_APP_WIFI_SSID, MBED_CONF_APP_WIFI_PASSWORD, NSAPI_SECURITY_WPA_WPA2);
-    if (ret != 0) {
-        printf("Ошибка подключения к WiFi: %d\r\n", ret);
-        return -1;
+    const MqttSettings& settings = mqttSettings();
+    mqtt.connected(); // Refresh the state if the underlying socket closed.
+    const int state = mqtt.state();
+    Serial.printf("MQTT        : %s (%d), %s:%u\n",
+                  mqttStateDescription(state), state, settings.host,
+                  static_cast<unsigned>(settings.port));
+}
+
+
+// =====================================================
+// УПРАВЛЕНИЕ СВЕТОМ
+// =====================================================
+
+void controlLight(
+    float lightPercent
+)
+{
+    // -------------------------------------------------
+    // РУЧНОЙ ON
+    // -------------------------------------------------
+
+    if (
+        lightMode == "on"
+    )
+    {
+        digitalWrite(
+            RELAY_LIGHT,
+            HIGH
+        );
+
+        return;
     }
 
-    SocketAddress ip;
-    wifi->get_ip_address(&ip);
-    printf("WiFi подключен\r\n");
-    printf("IP: %s\r\n", ip.get_ip_address() ? ip.get_ip_address() : "Не удалось получить IP");
 
-    mqtt_demo(wifi);
+    // -------------------------------------------------
+    // РУЧНОЙ OFF
+    // -------------------------------------------------
 
-    wifi->disconnect();
-    printf("Готово\r\n");
-    return 0;
+    if (
+        lightMode == "off"
+    )
+    {
+        digitalWrite(
+            RELAY_LIGHT,
+            LOW
+        );
+
+        return;
+    }
+
+
+    // -------------------------------------------------
+    // AUTO
+    // -------------------------------------------------
+
+    // Очень темно
+    if (
+        lightPercent
+        <
+        LIGHT_ON_THRESHOLD
+    )
+    {
+        autoLightState = true;
+    }
+
+
+    // Достаточно светло
+    if (
+        lightPercent
+        >
+        LIGHT_OFF_THRESHOLD
+    )
+    {
+        autoLightState = false;
+    }
+
+
+    digitalWrite(
+        RELAY_LIGHT,
+        autoLightState
+            ? HIGH
+            : LOW
+    );
+}
+
+
+// =====================================================
+// УПРАВЛЕНИЕ НАСОСОМ
+// =====================================================
+
+void controlWaterPump(
+    bool waterOK
+)
+{
+    // -------------------------------------------------
+    // ЗАЩИТА ОТ РАБОТЫ БЕЗ ВОДЫ
+    // -------------------------------------------------
+
+    if (!waterOK)
+    {
+        digitalWrite(
+            RELAY_WATER,
+            LOW
+        );
+
+        return;
+    }
+
+
+    // -------------------------------------------------
+    // РУЧНОЙ ON
+    // -------------------------------------------------
+
+    if (
+        aerationMode == "on"
+    )
+    {
+        digitalWrite(
+            RELAY_WATER,
+            HIGH
+        );
+
+        return;
+    }
+
+
+    // -------------------------------------------------
+    // РУЧНОЙ OFF
+    // -------------------------------------------------
+
+    if (
+        aerationMode == "off"
+    )
+    {
+        digitalWrite(
+            RELAY_WATER,
+            LOW
+        );
+
+        return;
+    }
+
+
+    // -------------------------------------------------
+    // AUTO
+    // -------------------------------------------------
+
+    digitalWrite(
+        RELAY_WATER,
+        HIGH
+    );
+}
+
+
+// =====================================================
+// SETUP
+// =====================================================
+
+void setup()
+{
+    Serial.begin(
+        115200
+    );
+
+
+    delay(500);
+
+
+    Serial.println();
+
+    Serial.println(
+        "================================"
+    );
+
+    Serial.println(
+        "       AQUAPONICS ESP32-S3"
+    );
+
+    Serial.println(
+        "================================"
+    );
+
+
+    // =================================================
+    // РЕЛЕ
+    // =================================================
+
+    pinMode(
+        RELAY_LIGHT,
+        OUTPUT
+    );
+
+    pinMode(
+        RELAY_WATER,
+        OUTPUT
+    );
+
+
+    // Оба выключены при старте
+
+    digitalWrite(
+        RELAY_LIGHT,
+        LOW
+    );
+
+    digitalWrite(
+        RELAY_WATER,
+        LOW
+    );
+
+
+    // =================================================
+    // ДАТЧИК УРОВНЯ ВОДЫ
+    // =================================================
+
+    pinMode(
+        WATER_LEVEL_PIN,
+        INPUT_PULLUP
+    );
+
+
+    Serial.println(
+        "Датчик уровня воды: GPIO1"
+    );
+
+    Serial.println(
+        "Второй контакт датчика -> GND"
+    );
+
+
+    // =================================================
+    // ФОТОРЕЗИСТОР
+    // =================================================
+
+    analogReadResolution(
+        12
+    );
+
+
+    analogSetPinAttenuation(
+        PHOTO_PIN,
+        ADC_11db
+    );
+
+
+    Serial.println(
+        "Фоторезистор: GPIO2"
+    );
+
+
+    Serial.print(
+        "Темнота RAW: "
+    );
+
+    Serial.println(
+        PHOTO_DARK_RAW
+    );
+
+
+    Serial.print(
+        "Яркий свет RAW: "
+    );
+
+    Serial.println(
+        PHOTO_BRIGHT_RAW
+    );
+
+
+    // =================================================
+    // I2C
+    // =================================================
+
+    Wire.begin(
+        SDA_PIN,
+        SCL_PIN
+    );
+
+
+    // =================================================
+    // BME280
+    // =================================================
+
+    if (
+        bme.begin(
+            0x76
+        )
+    )
+    {
+        Serial.println(
+            "BME280 найден"
+        );
+    }
+    else
+    {
+        Serial.println(
+            "BME280 НЕ найден!"
+        );
+    }
+
+
+    // =================================================
+    // WIFI
+    // =================================================
+
+    beginWiFiSetup();
+
+
+    // =================================================
+    // MQTT
+    // =================================================
+
+    mqtt.setCallback(
+        mqttCallback
+    );
+
+
+    mqtt.setSocketTimeout(2);
+}
+
+
+// =====================================================
+// LOOP
+// =====================================================
+
+void loop()
+{
+    serviceWiFiSetup();
+
+    static unsigned long appliedMqttRevision = 0;
+    static unsigned long lastMqttAttempt = 0;
+    static bool mqttAttempted = false;
+    if (appliedMqttRevision != mqttSettingsRevision())
+    {
+        appliedMqttRevision = mqttSettingsRevision();
+        mqtt.disconnect();
+        mqttAttempted = false;
+    }
+
+    if (WiFi.status() == WL_CONNECTED)
+    {
+        if (!mqtt.connected() &&
+            (!mqttAttempted || millis() - lastMqttAttempt >= 5000))
+        {
+            mqttAttempted = true;
+            connectMQTT();
+            lastMqttAttempt = millis();
+        }
+
+        if (mqtt.connected())
+        {
+            mqtt.loop();
+        }
+    }
+    else
+    {
+        if (wifiClient.connected())
+        {
+            wifiClient.stop();
+        }
+        mqttAttempted = false;
+    }
+
+    // =================================================
+    // ИЗМЕРЕНИЯ КАЖДЫЕ 10 СЕКУНД
+    // =================================================
+
+    if (
+        millis()
+        -
+        lastPublish
+        >=
+        10000
+    )
+    {
+        lastPublish =
+            millis();
+
+
+        // =================================================
+        // BME280
+        // =================================================
+
+        float temperature =
+            bme.readTemperature();
+
+
+        float humidity =
+            bme.readHumidity();
+
+
+        // =================================================
+        // ФОТОРЕЗИСТОР
+        // =================================================
+
+        int photoRaw =
+            readPhotoRaw();
+
+
+        float lightPercent =
+            calculateLightPercent(
+                photoRaw
+            );
+
+
+        // =================================================
+        // ДАТЧИК ВОДЫ
+        // =================================================
+
+        int waterSensor =
+            digitalRead(
+                WATER_LEVEL_PIN
+            );
+
+
+        // INPUT_PULLUP: замкнутый контакт (LOW) означает низкий уровень воды.
+        const bool waterOK = waterSensor == HIGH;
+
+        const char* waterStatus =
+            waterOK
+                ? "ok"
+                : "low";
+
+
+        // =================================================
+        // MQTT
+        // =================================================
+
+        mqtt.publish(
+            temperatureTopic,
+            String(
+                temperature,
+                2
+            ).c_str()
+        );
+
+
+        mqtt.publish(
+            humidityTopic,
+            String(
+                humidity,
+                2
+            ).c_str()
+        );
+
+
+        mqtt.publish(
+            lightTopic,
+            String(
+                lightPercent,
+                2
+            ).c_str()
+        );
+
+
+        mqtt.publish(
+            lightRawTopic,
+            String(
+                photoRaw
+            ).c_str()
+        );
+
+
+        mqtt.publish(
+            waterLevelTopic,
+            waterStatus
+        );
+
+
+        // =================================================
+        // SERIAL
+        // =================================================
+
+        Serial.println();
+
+        Serial.println(
+            "----------------------------"
+        );
+
+
+        Serial.printf(
+            "Температура : %.2f °C\n",
+            temperature
+        );
+
+
+        Serial.printf(
+            "Влажность   : %.2f %%\n",
+            humidity
+        );
+
+
+        Serial.printf(
+            "Фото RAW    : %d / 4095\n",
+            photoRaw
+        );
+
+
+        Serial.printf(
+            "Освещение   : %.2f %%\n",
+            lightPercent
+        );
+
+
+        Serial.printf(
+            "Уровень воды: %s\n",
+            waterOK
+                ? "НОРМА"
+                : "НИЗКИЙ"
+        );
+
+
+        Serial.print(
+            "Режим света: "
+        );
+
+        Serial.println(
+            lightMode
+        );
+
+
+        Serial.print(
+            "Режим насоса: "
+        );
+
+        Serial.println(
+            aerationMode
+        );
+
+        printConnectionStatus();
+
+
+        // =================================================
+        // СВЕТ
+        // =================================================
+
+        controlLight(
+            lightPercent
+        );
+
+
+        // =================================================
+        // НАСОС
+        // =================================================
+
+        controlWaterPump(
+            waterOK
+        );
+
+
+        // =================================================
+        // СООБЩЕНИЯ О ВОДЕ
+        // =================================================
+
+        if (!waterOK)
+        {
+            Serial.println(
+                "!!! НИЗКИЙ УРОВЕНЬ ВОДЫ !!!"
+            );
+
+            Serial.println(
+                "!!! НАСОС ОТКЛЮЧЕН !!!"
+            );
+
+
+            // Красный
+
+            rgb(
+                255,
+                0,
+                0
+            );
+
+            delay(300);
+
+            rgb(
+                0,
+                0,
+                0
+            );
+        }
+        else
+        {
+            // Нормальная работа
+
+            rgb(
+                0,
+                255,
+                255
+            );
+
+            delay(120);
+
+            rgb(
+                0,
+                255,
+                0
+            );
+        }
+    }
 }
