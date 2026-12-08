@@ -30,6 +30,19 @@ function qrPng(matrix, size) {
 }
 
 (async () => {
+  // Ngrok/VPN can close an idle HTTP connection before Undici reuses it.
+  // Each readiness probe gets its own connection instead of a stale pooled socket.
+  const tunnelFetch = async (url, options) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await fetch(url, { ...options, headers: { ...options.headers, Connection: 'close' } });
+      } catch (error) {
+        const transient = ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE', 'UND_ERR_CONNECT_TIMEOUT', 'EAI_AGAIN'].includes(error.cause?.code);
+        if (!transient || options.signal?.aborted || attempt >= 2) throw error;
+        await new Promise(resolve => setTimeout(resolve, 500 * (attempt + 1)));
+      }
+    }
+  };
   const directory = path.resolve(__dirname, '../../mobile-access');
   const { key } = JSON.parse(fs.readFileSync(path.join(directory, 'dev-access.json'), 'utf8'));
   const manifestHeaders = { Accept: 'application/expo+json', 'Expo-Platform': 'android', 'Expo-Protocol-Version': '1', 'ngrok-skip-browser-warning': 'true' };
@@ -46,23 +59,23 @@ function qrPng(matrix, size) {
   const baseUrl = `https://${host}`;
   const link = `exps://${host}/--/?dev_key=${key}`;
   const headers = { 'X-Aquaponics-Dev-Key': key, 'ngrok-skip-browser-warning': 'true' };
-  const anonymous = await fetch(baseUrl + '/api/health', { headers: { 'ngrok-skip-browser-warning': 'true' }, signal: AbortSignal.timeout(30000) });
+  const anonymous = await tunnelFetch(baseUrl + '/api/health', { headers: { 'ngrok-skip-browser-warning': 'true' }, signal: AbortSignal.timeout(30000) });
   if (anonymous.status !== 403) throw new Error('Anonymous API access was not blocked');
   console.log('Anonymous API access: blocked');
-  const health = await fetch(baseUrl + '/api/health', { headers, signal: AbortSignal.timeout(30000) });
+  const health = await tunnelFetch(baseUrl + '/api/health', { headers, signal: AbortSignal.timeout(30000) });
   if ((await health.json()).status !== 'ok') throw new Error('Tunnel API health failed');
   console.log('HTTPS tunnel API health: OK');
-  const profile = await fetch(baseUrl + '/api/user/profile', { headers, signal: AbortSignal.timeout(30000) });
+  const profile = await tunnelFetch(baseUrl + '/api/user/profile', { headers, signal: AbortSignal.timeout(30000) });
   if (profile.status !== 401) throw new Error('Backend authentication is not enforced');
   console.log('Backend JWT authentication: enforced (no credentials transmitted)');
-  const publicManifest = await fetch(baseUrl + '/', { headers: manifestHeaders, signal: AbortSignal.timeout(30000) });
+  const publicManifest = await tunnelFetch(baseUrl + '/', { headers: manifestHeaders, signal: AbortSignal.timeout(30000) });
   const manifest = await publicManifest.json();
   if (manifest.extra?.expoClient?.sdkVersion !== sdkVersion) throw new Error('Public tunnel serves a different SDK');
   if (!manifest.launchAsset?.url) throw new Error('Android manifest is missing its launch asset');
   const bundleUrl = new URL(manifest.launchAsset.url);
   bundleUrl.protocol = 'https:';
   console.log('Android bundle download started');
-  const bundle = await fetch(bundleUrl, { headers: { 'ngrok-skip-browser-warning': 'true' }, signal: AbortSignal.timeout(120000) });
+  const bundle = await tunnelFetch(bundleUrl, { headers: { 'ngrok-skip-browser-warning': 'true' }, signal: AbortSignal.timeout(120000) });
   const bundleBody = await bundle.arrayBuffer();
   if (!bundle.ok) throw new Error('Android bundle request failed: ' + bundle.status);
   if (Buffer.from(bundleBody).includes(Buffer.from(key))) throw new Error('Pairing key appeared in the public bundle');

@@ -1,0 +1,22 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="22.9385" height="22.9385" viewBox="0 0 22.9385 22.9385" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="bubble-10" filter="url(#filter0_d_0_69)">
+<circle cx="11.4692" cy="11.4692" r="6.00769" fill="url(#paint0_radial_0_69)"/>
+<circle cx="11.4692" cy="11.4692" r="5.54346" stroke-width="0.928462" stroke="#A3F1AE" stroke-opacity="0.88"/>
+</g>
+<defs>
+<filter id="filter0_d_0_69" x="0" y="0" width="22.9385" height="22.9385" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+<feOffset/>
+<feGaussianBlur stdDeviation="2.73077"/>
+<feColorMatrix type="matrix" values="0 0 0 0 0.317647 0 0 0 0 0.858824 0 0 0 0 0.509804 0 0 0 0.4 0"/>
+<feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow_0_69"/>
+<feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow_0_69" result="shape"/>
+</filter>
+<radialGradient id="paint0_radial_0_69" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(11.4692 11.4692) scale(6.00769)">
+<stop stop-color="#3DA455" stop-opacity="0.04"/>
+<stop offset="0.65" stop-color="#57C56A" stop-opacity="0.2"/>
+<stop offset="1" stop-color="#9BEFAD" stop-opacity="0.35"/>
+</radialGradient>
+</defs>
+</svg>

@@ -97,28 +97,43 @@
 .about-footer strong { color: #f3d52e; font-size: 20px; }
 .about-footer span { font-size: 16px; }
 
-.preorder-dialog { --preorder-top: max(16px, calc((100dvh - 580px) / 2)); box-sizing: border-box; width: 640px; max-width: calc(100vw - 32px); max-height: calc(100dvh - var(--preorder-top) - 16px); margin: var(--preorder-top) auto auto; padding: 39px; border: 1px solid var(--about-border); border-radius: 18px; background: var(--about-paper); color: var(--about-ink); box-shadow: 0 20px 56px #061d183d; overflow-y: auto; }
+.preorder-dialog {
+  --preorder-lift: min(4dvh, 32px);
+  box-sizing: border-box;
+  inset: 12px 0 calc(12px + var(--preorder-lift));
+  width: 640px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100dvh - 24px - var(--preorder-lift));
+  margin: auto;
+  padding: 28px 38px;
+  border: 1px solid var(--about-border);
+  border-radius: 18px;
+  background: var(--about-paper);
+  color: var(--about-ink);
+  box-shadow: 0 20px 56px #061d183d;
+  overflow-y: auto;
+}
 .preorder-dialog::backdrop { background: #102d288c; backdrop-filter: blur(4px); }
 .preorder-dialog .preorder-close { position: absolute; right: 25px; top: 19px; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: #e2f3e9; }
 .preorder-close img { display: block; }
 .preorder-dialog h2 { font-size: 34px; line-height: 44px; padding-right: 36px; }
-.preorder-dialog #preorder-description { color: #446352; font-size: 17px; line-height: 26px; margin-top: 10px; }
-.preorder-dialog form { margin-top: 24px; }
-.preorder-field { display: flex; flex-direction: column; gap: 9px; color: var(--about-ink); font-size: 17px; line-height: 21px; }
-.preorder-field + .preorder-field { margin-top: 24px; }
-.preorder-field input { width: 100%; min-height: 58px; padding: 16px 17px; border: 1.2px solid var(--about-border); border-radius: 8px; background: #fff; color: var(--about-ink); font-size: 17px; line-height: 24px; }
+.preorder-dialog #preorder-description { color: #446352; font-size: 17px; line-height: 24px; margin-top: 8px; }
+.preorder-dialog form { margin-top: 18px; }
+.preorder-field { display: flex; flex-direction: column; min-width: 0; gap: 6px; color: var(--about-ink); font-size: 17px; line-height: 21px; }
+.preorder-field + .preorder-field { margin-top: 14px; }
+.preorder-field input { width: 100%; min-height: 48px; padding: 10px 14px; border: 1.2px solid var(--about-border); border-radius: 8px; background: #fff; color: var(--about-ink); font-size: 17px; line-height: 24px; }
 .preorder-field input::placeholder { color: #667d70; opacity: 1; }
 .preorder-field input[aria-invalid='true'] { border-color: #a33832; }
 .preorder-label-text { display: inline; }
 .preorder-optional { color: #667d70; font-weight: 400; font-size: 0.9em; margin-left: 2px; }
 .preorder-autocomplete { position: relative; }
-.preorder-suggestions { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; margin: 0; padding: 6px 0; list-style: none; background: #fff; border: 1.2px solid var(--about-border); border-radius: 8px; box-shadow: 0 8px 20px #102d281a; max-height: 220px; overflow-y: auto; }
+.preorder-suggestions { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 20; margin: 0; padding: 6px 0; list-style: none; background: #fff; border: 1.2px solid var(--about-border); border-radius: 8px; box-shadow: 0 8px 20px #102d281a; max-height: 170px; overflow-y: auto; }
 .preorder-suggestions li { padding: 10px 14px; font-size: 16px; line-height: 22px; color: var(--about-ink); cursor: pointer; }
 .preorder-suggestions li:hover { background: #eaf5ef; color: var(--about-accent); }
-.preorder-consent { display: flex; align-items: flex-start; gap: 10px; margin-top: 20px; font-size: 14px; line-height: 1.45; color: var(--about-copy); cursor: pointer; }
+.preorder-consent { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; font-size: 14px; line-height: 1.4; color: var(--about-copy); cursor: pointer; }
 .preorder-consent input { margin-top: 3px; flex: none; width: 18px; height: 18px; accent-color: var(--about-accent); }
 .preorder-error { color: #a33832; font-size: 14px; }
-.preorder-submit { width: 100%; margin-top: 24px; margin-bottom: 4px; }
+.preorder-submit { width: 100%; min-height: 48px; padding: 11px 20px; margin-top: 16px; }
 .about-button:disabled, .preorder-submit:disabled { opacity: 0.55; cursor: not-allowed; box-shadow: none; }
 .about-button:disabled:hover { background: var(--about-accent); }
 .preorder-preview { padding-top: 28px; }
@@ -235,14 +250,52 @@ html:has(.preorder-dialog[open]), body:has(.preorder-dialog[open]) { overflow: h
   .about-footer > div { width: calc(100% - 48px); padding: 24px 0; flex-wrap: wrap; min-height: 90px; gap: 10px; }
   .about-footer strong { font-size: 18px; }
   .about-footer span { font-size: 14px; }
-  .preorder-dialog { padding: 30px 22px; margin: auto; max-height: calc(100dvh - 32px); }
+  .preorder-dialog { padding: 22px; }
   .preorder-dialog h2 { font-size: 27px; line-height: 35px; }
   .preorder-dialog .preorder-close { width: 36px; height: 36px; top: 12px; right: 12px; }
-  .preorder-dialog #preorder-description { font-size: 16px; line-height: 25px; margin-top: 16px; }
+  .preorder-dialog #preorder-description { font-size: 16px; line-height: 22px; }
   .preorder-desktop-break { display: none; }
-  .preorder-dialog form { margin-top: 26px; }
   .preorder-field, .preorder-field input { font-size: 16px; }
-  .preorder-submit { margin-top: 20px; }
+}
+
+@media (max-height: 700px) {
+  .preorder-dialog { --preorder-lift: 12px; padding-block: 18px; }
+  .preorder-dialog form { margin-top: 14px; }
+  .preorder-field { gap: 4px; }
+  .preorder-field + .preorder-field { margin-top: 10px; }
+  .preorder-field input { min-height: 44px; padding-block: 8px; }
+  .preorder-consent, .preorder-submit { margin-top: 12px; }
+}
+
+@media (max-height: 620px), (max-width: 599px) and (max-height: 740px) {
+  .preorder-dialog form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+  .preorder-field + .preorder-field, .preorder-consent, .preorder-submit { margin-top: 0; }
+  .preorder-suggestions { max-height: 115px; }
+  .preorder-consent, .preorder-dialog form > .preorder-error, .preorder-submit { grid-column: 1 / -1; }
+}
+
+@media (max-width: 599px) and (max-height: 740px) {
+  .preorder-dialog { padding-inline: 16px; max-width: calc(100vw - 24px); }
+  .preorder-dialog h2 { font-size: 22px; line-height: 30px; }
+  .preorder-dialog form { column-gap: 10px; }
+  .preorder-field { font-size: 14px; line-height: 19px; }
+  .preorder-field input { padding-inline: 8px; }
+  .preorder-field input::placeholder { font-size: 12px; }
+  .preorder-consent { font-size: 13px; }
+  .preorder-suggestions { right: auto; width: calc(200% + 10px); }
+}
+
+@media (max-height: 460px) {
+  .preorder-dialog { inset-block: 8px 12px; max-height: calc(100dvh - 20px); width: 760px; padding: 12px 20px; }
+  .preorder-dialog h2 { font-size: 26px; line-height: 34px; }
+  .preorder-dialog .preorder-close { top: 8px; right: 12px; width: 36px; height: 36px; }
+  .preorder-dialog #preorder-description { font-size: 15px; line-height: 20px; margin-top: 6px; }
+  .preorder-desktop-break { display: none; }
+  .preorder-dialog form { margin-top: 10px; row-gap: 8px; }
+  .preorder-field { font-size: 15px; line-height: 19px; }
+  .preorder-suggestions { max-height: 96px; }
+  .preorder-consent { font-size: 13px; }
+  .preorder-submit { min-height: 44px; padding-block: 9px; }
 }
 .about-page .about-reveal {
   opacity: 1;

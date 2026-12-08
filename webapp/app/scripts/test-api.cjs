@@ -96,9 +96,22 @@ test('history and account requests match backend field names', async () => {
   assert.deepEqual(JSON.parse(calls[1].init.body), { device_id: 'd1', device_secret: 'code' });
   await api.requestEmailChange('test@example.com');
   assert.deepEqual(JSON.parse(calls[2].init.body), { newEmail: 'test@example.com' });
-  await api.resetPassword('login', '123456', 'new');
-  assert.deepEqual(JSON.parse(calls[3].init.body), { identifier: 'login', code: '123456', newPassword: 'new' });
+  await api.changePassword('current', 'new');
+  assert.equal(calls[3].init.method, 'PUT');
+  assert.equal(new URL(calls[3].url).pathname, '/api/user/password');
+  assert.deepEqual(JSON.parse(calls[3].init.body), { currentPassword: 'current', newPassword: 'new' });
 });
+test('notification test mail uses the authenticated backend endpoint without a recipient override', async () => {
+  const calls = [];
+  global.fetch = async (url, init) => { calls.push({url,init}); return json({message:'Отправлено'}); };
+  const api = createAquaponicsApi(new ApiClient('http://localhost:3000', 'token'));
+  await api.testNotificationEmail();
+  assert.equal(new URL(calls[0].url).pathname, '/api/notifications/test-email');
+  assert.equal(calls[0].init.method, 'POST');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer token');
+  assert.deepEqual(JSON.parse(calls[0].init.body), {});
+});
+
 test('reports network failures and invalid server responses clearly', async () => {
   const client = new ApiClient('http://localhost');
   global.fetch = async () => { throw new TypeError('Failed to fetch'); };

@@ -20,4 +20,3 @@ export type NotificationSettings = {
   device_id: string | null; device: Device | null; devices: Device[]; thresholds: Threshold[];
 };
 export type Message = { message: string; resendAfter?: number };
-export type Registration = Message & { emailVerification: { required: boolean; sent?: boolean; resendAfter?: number } };
