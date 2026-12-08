@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
+import config from '../../config/api';
 import './ForgotPassword.css';
 import ellipseImage from '../assets/images/ellipse 9.png';
 import loginBgImage from '../assets/images/login-bg.png';
 
-const API_BASE_URL = 'http://localhost:3000/api';
+const API_BASE_URL = config.baseURL;
 
 function ForgotPassword() {
   const [step, setStep] = useState('email'); // 'email' | 'reset' | 'done'

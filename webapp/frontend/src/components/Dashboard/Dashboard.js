@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import axios from 'axios';
+import config from '../../config/api';
 import Humidity from '../Humidity/Humidity';
 import LightIntensity from '../LightIntensity/LightIntensity';
 import SensorChart from '../SensorChart/SensorChart';
@@ -27,7 +28,7 @@ const ErrorMessage = ({ message, onRetry }) => (
 );
 
 const API_CONFIG = {
-  baseURL: 'http://localhost:3000/api',
+  baseURL: config.baseURL,
   endpoints: {
     device: '/user/device',
     devices: '/user/devices',

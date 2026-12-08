@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="83" height="24" viewBox="0 0 83 24" role="img" aria-label="Certbot">
+  <title>Certbot</title>
+  <rect width="83" height="24" rx="5" fill="#47341C"/>
+  <g fill="none" stroke="#FFD38B" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M14 5.2 19.5 7v4.3c0 3-2.1 5.6-5.5 7.5-3.4-1.9-5.5-4.5-5.5-7.5V7L14 5.2Z"/>
+    <path d="m11.6 12 1.6 1.6 3.2-3.3"/>
+  </g>
+  <text x="27" y="12.5" dominant-baseline="middle" fill="#FFFFFF" font-family="Verdana, DejaVu Sans, sans-serif" font-size="11" font-weight="600">Certbot</text>
+</svg>

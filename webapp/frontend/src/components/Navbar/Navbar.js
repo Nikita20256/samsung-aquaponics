@@ -1,5 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { useState, useEffect } from 'react';
+import config from '../../config/api';
 import './Navbar.css';
 
 function Navbar({ token, setToken }) {
@@ -15,7 +16,7 @@ function Navbar({ token, setToken }) {
         return;
       }
       try {
-        const response = await fetch('http://localhost:3000/api/admin/check', {
+        const response = await fetch(`${config.baseURL}/admin/check`, {
           headers: { Authorization: `Bearer ${token}` }
         });
         setIsAdmin(response.ok);
